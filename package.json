@@ -78,11 +78,6 @@
 				"icon": "$(debug-stop)"
 			},
 			{
-				"command": "opencodego.setModelPreset",
-				"category": "%commandCategory%",
-				"title": "%command.setModelPreset%"
-			},
-			{
 				"command": "opencodego.setInferenceBaseUrl",
 				"category": "%commandCategory%",
 				"title": "%command.setInferenceBaseUrl%"
@@ -268,26 +263,6 @@
 					"default": true,
 					"description": "%config.commitAttachContextFiles.desc%"
 				},
-				"opencodego.modelPreset": {
-					"type": "string",
-					"default": "default",
-					"description": "%config.modelPreset.desc%",
-					"editPresentation": "singlelineText"
-				},
-				"opencodego.temperature": {
-					"type": "number",
-					"default": null,
-					"minimum": 0,
-					"maximum": 2,
-					"description": "%config.temperature.desc%"
-				},
-				"opencodego.top_p": {
-					"type": "number",
-					"default": null,
-					"minimum": 0,
-					"maximum": 1,
-					"description": "%config.top_p.desc%"
-				},
 				"opencodego.enableAutoModelDiscovery": {
 					"type": "boolean",
 					"default": true,
@@ -397,15 +372,45 @@
 									"number",
 									"null"
 								],
+								"minimum": 0,
+								"maximum": 2,
 								"description": "%config.modelPreset.temperature.desc%"
 							},
 							"top_p": {
-								"type": "number",
+								"type": ["number", "null"],
+								"minimum": 0,
+								"maximum": 1,
 								"description": "%config.modelPreset.top_p.desc%"
 							}
 						}
 					},
 					"description": "%config.modelPresets.desc%"
+				},
+				"opencodego.modelPresetValues": {
+					"type": "object",
+					"default": {},
+					"description": "%config.modelPresetValues.desc%",
+					"additionalProperties": {
+						"type": "object",
+						"additionalProperties": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"temperature": {
+									"type": ["number", "null"],
+									"minimum": 0,
+									"maximum": 2,
+									"description": "%config.modelPreset.temperature.desc%"
+								},
+								"top_p": {
+									"type": ["number", "null"],
+									"minimum": 0,
+									"maximum": 1,
+									"description": "%config.modelPreset.top_p.desc%"
+								}
+							}
+						}
+					}
 				},
 				"opencodego.readFileLines": {
 					"type": "number",

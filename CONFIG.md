@@ -26,10 +26,8 @@ Available in `settings.json`:
 | `opencodego.retry.max_attempts` | `3` | Maximum number of retry attempts. |
 | `opencodego.retry.interval_ms` | `1000` | Initial delay (ms) before the first retry; grows exponentially. |
 | `opencodego.retry.status_codes` | `[]` | Additional HTTP status codes that trigger a retry, on top of 429/500/502/503/504. |
-| `opencodego.modelPreset` | `default` | Active temperature preset ID. `default` sends no temperature/top_p; set to `custom` to use the manual `temperature` / `top_p` values. |
-| `opencodego.temperature` | `null` | Temperature (0.0 - 2.0) used when `modelPreset` is `custom`. |
-| `opencodego.top_p` | `null` | top_p (0.0 - 1.0) used when `modelPreset` is `custom`. |
-| `opencodego.modelPresets` | built-in presets | Preset definitions (`id`, `label`, optional `temperature` / `top_p`; omit temperature to send no parameter). |
+| `opencodego.modelPresets` | built-in presets | Preset catalog (`id`, `label`, optional `temperature` and `top_p`). Select a preset per model in the chat model picker. |
+| `opencodego.modelPresetValues` | `{}` | Sampling overrides keyed by model ID and preset ID. Each parameter uses the model override, then `*`, then the preset catalog. Set a parameter to `null` to omit it. |
 | `opencodego.enableAutoModelDiscovery` | `true` | Filter the model picker to models available on the API. |
 | `opencodego.showDeprecatedModels` | `false` | Show models marked as deprecated in the models.dev catalog. |
 | `opencodego.modelsDevUpdateInterval` | `60000` | Cache TTL (ms) for checking model updates. Minimum 30000. |
@@ -79,10 +77,8 @@ Available in `settings.json`:
 | `opencodego.retry.max_attempts` | `3` | 最大重试次数。 |
 | `opencodego.retry.interval_ms` | `1000` | 首次重试前的初始延迟（毫秒），按指数递增。 |
 | `opencodego.retry.status_codes` | `[]` | 除 429/500/502/503/504 外，额外触发重试的 HTTP 状态码。 |
-| `opencodego.modelPreset` | `default` | 当前温度预设 ID。`default` 不发送 temperature/top_p；设为 `custom` 时使用手动配置的 `temperature` / `top_p`。 |
-| `opencodego.temperature` | `null` | `modelPreset` 为 `custom` 时使用的温度（0.0 - 2.0）。 |
-| `opencodego.top_p` | `null` | `modelPreset` 为 `custom` 时使用的 top_p（0.0 - 1.0）。 |
-| `opencodego.modelPresets` | 内置预设 | 温度预设定义（`id`、`label`，可选 `temperature` / `top_p`；省略温度则不发送该参数）。 |
+| `opencodego.modelPresets` | 内置预设 | 档位目录（`id`、`label`，可选 `temperature`、`top_p`）。在聊天模型选择器中为每个模型选择档位。 |
+| `opencodego.modelPresetValues` | `{}` | 按模型 ID 和预设 ID 覆盖采样值。每个参数依次使用模型专属值、`*` 共享值、目录值。设为 `null` 可省略该参数。 |
 | `opencodego.enableAutoModelDiscovery` | `true` | 按 API 实际可用的模型过滤模型选择器。 |
 | `opencodego.showDeprecatedModels` | `false` | 显示 models.dev 目录中标记为已弃用的模型。 |
 | `opencodego.modelsDevUpdateInterval` | `60000` | 模型更新检查的缓存 TTL（毫秒），最小 30000。 |
