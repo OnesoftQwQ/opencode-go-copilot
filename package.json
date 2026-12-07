@@ -24,7 +24,7 @@
 	"bugs": {
 		"url": "https://github.com/OnesoftQwQ/opencode-go-copilot/issues"
 	},
-	"version": "1.16.0",
+	"version": "1.17.0",
 	"engines": {
 		"vscode": "^1.116.0"
 	},
@@ -377,7 +377,10 @@
 								"description": "%config.modelPreset.temperature.desc%"
 							},
 							"top_p": {
-								"type": ["number", "null"],
+								"type": [
+									"number",
+									"null"
+								],
 								"minimum": 0,
 								"maximum": 1,
 								"description": "%config.modelPreset.top_p.desc%"
@@ -397,13 +400,19 @@
 							"additionalProperties": false,
 							"properties": {
 								"temperature": {
-									"type": ["number", "null"],
+									"type": [
+										"number",
+										"null"
+									],
 									"minimum": 0,
 									"maximum": 2,
 									"description": "%config.modelPreset.temperature.desc%"
 								},
 								"top_p": {
-									"type": ["number", "null"],
+									"type": [
+										"number",
+										"null"
+									],
 									"minimum": 0,
 									"maximum": 1,
 									"description": "%config.modelPreset.top_p.desc%"
