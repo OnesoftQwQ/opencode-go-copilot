@@ -16,11 +16,24 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const Module = require("node:module");
 const originalLoad = Module._load;
+const presets = [
+    { id: "default", label: "Default", temperature: 2, top_p: 1 },
+    { id: "precise", label: "Precise", temperature: 0 },
+    { id: "balanced", label: "Balanced", temperature: 1, top_p: 0.9 },
+];
+const settings = {
+    "opencodego.modelPresets": presets,
+    "opencodego.modelPresetValues": {
+        "*": { balanced: { top_p: 0.97 } },
+        "deepseek-v4.1-flash": { balanced: { temperature: 0.65 } },
+        "deepseek-v4-pro": { balanced: { top_p: null } },
+    },
+};
 
 const vscodeShim = {
     env: { language: "en" },
     workspace: {
-        getConfiguration: () => ({ get: (_key, fallback) => fallback }),
+        getConfiguration: () => ({ get: (key, fallback) => settings[key] ?? fallback }),
     },
     window: {
         createOutputChannel: () => ({
@@ -89,8 +102,8 @@ try {
     const { ensureModelsDevLoaded } = require("../out/modelsDev.js");
     await ensureModelsDevLoaded();
 
-    const { getCatalogModelConfig } = require("../out/catalogModels.js");
-    const { applyTemperaturePreset, DEFAULT_PRESET_ID } = require("../out/temperaturePreset.js");
+    const { buildCatalogModelInfo, getCatalogModelConfig } = require("../out/catalogModels.js");
+    const { applyTemperaturePreset, DEFAULT_PRESET_ID, getModelPresets } = require("../out/temperaturePreset.js");
     const { OpenaiApi } = require("../out/openai/openaiApi.js");
     const { ResponsesApi } = require("../out/openai/responsesApi.js");
     const { AnthropicApi } = require("../out/anthropic/anthropicApi.js");
@@ -101,11 +114,10 @@ try {
         assert.equal(luna.supportsTemperature, false, modelId + ": override must beat the catalog");
 
         const lunaWithPreset = { ...luna, temperature: 0, top_p: 0.9 };
-        applyTemperaturePreset(lunaWithPreset, "precise", [
-            { id: "precise", label: "Precise", temperature: 0 },
-        ], null, null);
+        applyTemperaturePreset(lunaWithPreset, "balanced");
         assert.equal(lunaWithPreset.temperature, undefined, modelId);
         assert.equal(lunaWithPreset.top_p, undefined, modelId);
+        assert.equal(buildCatalogModelInfo("opencode-go", modelId).configurationSchema.properties.modelPreset, undefined);
 
         const chatBody = new OpenaiApi(modelId).prepareRequestBody(
             { model: modelId, messages: [], stream: true },
@@ -127,42 +139,44 @@ try {
     }
 
     // ── Issue #151: the default preset sends nothing ──
-    const presets = [
-        { id: "default", label: "Default" },
-        { id: "precise", label: "Precise", temperature: 0 },
-        { id: "balanced", label: "Balanced", temperature: 1, top_p: 0.9 },
-    ];
+    const flashId = "deepseek-v4.1-flash";
+    const proId = "deepseek-v4-pro";
+    const otherId = "other-model";
+    const schema = buildCatalogModelInfo("opencode-go", flashId).configurationSchema.properties;
+    assert.ok(schema.reasoningEffort.enum.includes("none"));
+    assert.ok(!schema.reasoningEffort.enum.includes("disabled"));
+    assert.deepEqual(schema.modelPreset.enum, ["default", "precise", "balanced"]);
+    assert.equal(schema.modelPreset.default, DEFAULT_PRESET_ID);
+    assert.equal(schema.modelPreset.enumDescriptions[2], "temperature 0.65 · top_p 0.97");
 
-    const merged = { id: "deepseek-v4-pro", owned_by: "opencode" };
-    applyTemperaturePreset(merged, DEFAULT_PRESET_ID, presets, 0.7, 0.5);
-    assert.equal(merged.temperature, undefined, "default preset temperature");
-    assert.equal(merged.top_p, undefined, "default preset top_p");
+    const bodyFor = (id, presetId, enable_thinking) => {
+        const model = { id, owned_by: "opencode", enable_thinking, temperature: 0, top_p: 1 };
+        applyTemperaturePreset(model, presetId);
+        return new OpenaiApi(id).prepareRequestBody({}, model);
+    };
+    for (const presetId of [DEFAULT_PRESET_ID, undefined, "no-such-preset"]) {
+        const body = bodyFor(flashId, presetId, false);
+        assert.equal("temperature" in body, false);
+        assert.equal("top_p" in body, false);
+    }
+    const flashOff = bodyFor(flashId, "balanced", false);
+    assert.deepEqual(flashOff.thinking, { type: "disabled" });
+    assert.equal(flashOff.temperature, 0.65);
+    assert.equal("top_p" in flashOff, false);
+    const flashOn = bodyFor(flashId, "balanced", true);
+    assert.equal("temperature" in flashOn, false);
+    assert.equal(flashOn.top_p, 0.97);
 
-    const mergedBody = new OpenaiApi("deepseek-v4-pro").prepareRequestBody({}, merged);
-    assert.equal("temperature" in mergedBody, false, "default preset chat body");
-    assert.equal("top_p" in mergedBody, false, "default preset chat body top_p");
-
-    // A preset still overrides the provider default when selected explicitly.
-    const precise = { id: "deepseek-v4-pro", owned_by: "opencode" };
-    applyTemperaturePreset(precise, "precise", presets, 0.7, 0.5);
-    assert.equal(precise.temperature, 0, "precise preset temperature");
-    assert.equal(precise.top_p, undefined, "presets never send top_p");
-
-    // Custom mode uses the manual settings; an unset top_p stays omitted.
-    const custom = { id: "deepseek-v4-pro", owned_by: "opencode" };
-    applyTemperaturePreset(custom, "custom", presets, 0.7, 0.5);
-    assert.equal(custom.temperature, 0.7);
-    assert.equal(custom.top_p, 0.5);
-
-    const customNoTopP = { id: "deepseek-v4-pro", owned_by: "opencode" };
-    applyTemperaturePreset(customNoTopP, "custom", presets, 0.7, null);
-    assert.equal(customNoTopP.temperature, 0.7);
-    assert.equal(customNoTopP.top_p, undefined);
-
-    // An unknown preset id must not fall back to a hardcoded temperature.
-    const unknown = { id: "deepseek-v4-pro", owned_by: "opencode" };
-    applyTemperaturePreset(unknown, "no-such-preset", presets, 0.7, 0.5);
-    assert.equal(unknown.temperature, undefined);
+    const proOff = bodyFor(proId, "balanced", false);
+    assert.equal(proOff.temperature, 1);
+    assert.equal("top_p" in proOff, false, "per-model null clears the wildcard value");
+    const proOn = bodyFor(proId, "balanced", true);
+    assert.equal("temperature" in proOn, false);
+    assert.equal("top_p" in proOn, false);
+    assert.equal(bodyFor(otherId, "precise", false).temperature, 0);
+    assert.equal(bodyFor(otherId, "balanced", false).temperature, 1);
+    assert.equal(bodyFor(otherId, "balanced", false).top_p, 0.97);
+    assert.equal(getModelPresets(flashId)[0].temperature, undefined);
 
     console.log("test-temperature-preset: ok");
 } catch (error) {

@@ -11,7 +11,7 @@ const GO_PROVIDER_ID = "opencode-go";
 
 let isUpdatingModelsDev = false;
 let lastModelsDevUpdate = 0;
-let cachedDiscoveredInfos: LanguageModelChatInformation[] | null = null;
+let cachedDiscoveredIds: string[] | null = null;
 
 /**
  * Build the full OpenCode Go model list from the catalog.
@@ -20,7 +20,7 @@ let cachedDiscoveredInfos: LanguageModelChatInformation[] | null = null;
  * absent from the catalog). When the API is unreachable, the full catalog list
  * is returned.
  */
-async function runCatalogPass(secrets: vscode.SecretStorage): Promise<LanguageModelChatInformation[] | null> {
+async function runCatalogPass(secrets: vscode.SecretStorage): Promise<string[] | null> {
     // The catalog governs model behaviour (apiMode, thinking, vision, context
     // limits) and the API base URL — it must be loaded first.
     await ensureModelsDevLoaded();
@@ -48,18 +48,16 @@ async function runCatalogPass(secrets: vscode.SecretStorage): Promise<LanguageMo
 
     // Drop deprecated models from the picker unless the user opts in to see them
     const showDeprecated = vscode.workspace.getConfiguration().get<boolean>("opencodego.showDeprecatedModels", false);
-    const infos = availableIds
-        .filter((id) => showDeprecated || !isModelDeprecated(GO_PROVIDER_ID, id))
-        .map((id) => buildCatalogModelInfo(GO_PROVIDER_ID, id));
+    const ids = availableIds.filter((id) => showDeprecated || !isModelDeprecated(GO_PROVIDER_ID, id));
 
     logger.info("models.discovery", {
         action: "catalog_loaded",
         catalogCount: catalogIds.length,
-        availableCount: infos.length,
-        ids: infos.map((i) => i.id).join(", "),
+        availableCount: ids.length,
+        ids: ids.join(", "),
     });
 
-    return infos;
+    return ids;
 }
 
 async function waitForPendingUpdate(token: CancellationToken): Promise<void> {
@@ -71,7 +69,7 @@ async function waitForPendingUpdate(token: CancellationToken): Promise<void> {
 export function resetAutoDiscoveryState(): void {
     isUpdatingModelsDev = false;
     lastModelsDevUpdate = 0;
-    cachedDiscoveredInfos = null;
+    cachedDiscoveredIds = null;
     clearApiModelCache();
     clearModelsDevCache();
     logger.info("models.discovery", {
@@ -84,24 +82,20 @@ export async function prepareLanguageModelChatInformation(
     _token: CancellationToken,
     _secrets: vscode.SecretStorage
 ): Promise<LanguageModelChatInformation[]> {
-    if (_token.isCancellationRequested) {
-        return cachedDiscoveredInfos ?? [];
-    }
-
     const config = vscode.workspace.getConfiguration();
     const updateInterval = config.get<number>("opencodego.modelsDevUpdateInterval", 60 * 1000);
     const now = Date.now();
 
     // ── Catalog Pass ──
-    if (isUpdatingModelsDev) {
+    if (!_token.isCancellationRequested && isUpdatingModelsDev) {
         await waitForPendingUpdate(_token);
-    } else if (now - lastModelsDevUpdate >= updateInterval) {
+    } else if (!_token.isCancellationRequested && now - lastModelsDevUpdate >= updateInterval) {
         isUpdatingModelsDev = true;
         try {
             if (!_token.isCancellationRequested) {
                 const discovered = await runCatalogPass(_secrets);
                 if (discovered) {
-                    cachedDiscoveredInfos = discovered;
+                    cachedDiscoveredIds = discovered;
                     lastModelsDevUpdate = Date.now();
                 }
             }
@@ -115,5 +109,5 @@ export async function prepareLanguageModelChatInformation(
         }
     }
 
-    return cachedDiscoveredInfos ? [...cachedDiscoveredInfos] : [];
+    return (cachedDiscoveredIds ?? []).map((id) => buildCatalogModelInfo(GO_PROVIDER_ID, id));
 }

@@ -29,7 +29,7 @@ You can configure the model, language, number of recent commits to reference, an
 
 ### Model Temperature Presets
 
-Quickly switch temperature presets via `Ctrl+Shift+P` → `OpenCodeGo: Set Model Temperature Preset`.
+In a **Local** chat, open the model's details from the model picker and choose **Model Preset** below **Reasoning Effort**. Hover over a preset to see its resolved `temperature` and `top_p`. VS Code remembers the choice for each model. You can also set it from the model's context menu in **Language Models**. The **Copilot** Agent Host uses the saved preset and exposes reasoning effort in its own picker.
 
 Built-in presets (the default is `default`):
 
@@ -43,7 +43,18 @@ Built-in presets (the default is `default`):
 
 The `default` preset sends neither `temperature` nor `top_p`, so every model keeps its own provider default — matching OpenCode, which no longer sends a temperature. Pick another preset only when you want to override it.
 
-You can also configure `opencodego.temperature` and `opencodego.top_p` directly in `settings.json` (requires `opencodego.modelPreset` set to `"custom"`).
+Use `opencodego.modelPresetValues` to override individual parameters in `settings.json`, for example:
+
+```jsonc
+"opencodego.modelPresetValues": {
+  "*": { "balanced": { "top_p": 0.97 } },
+  "deepseek-v4.1-flash": { "balanced": { "temperature": 0.65 } }
+}
+```
+
+DeepSeek Flash sends `temperature` with thinking off and `top_p` with thinking on. DeepSeek V4 Pro sends configured sampling parameters with thinking off. The picker shows the configured values for both modes.
+
+After upgrading, select a preset for each model you used with the old global settings. For custom values, add a named preset to `opencodego.modelPresets` or override an existing preset with `opencodego.modelPresetValues`.
 
 ### Extended Vision Understanding
 
@@ -87,7 +98,7 @@ Advanced users can route inference requests (chat and Git commit message generat
 
 ### 模型温度预设
 
-通过 `Ctrl+Shift+P` → `OpenCodeGo: 设置模型温度预设` 快速切换温度预设。
+在「本地」（Local）聊天的模型选择器中打开模型详情，在「推理强度」下方选择「模型预设」。悬浮在档位上可查看合并后的 `temperature` 和 `top_p`。VS Code 会记住各模型的选择。也可在「语言模型」面板中通过模型的右键菜单设置。Copilot Agent Host 会沿用已保存的预设，其选择器可设置推理强度。
 
 内置预设档位（默认使用「默认」）：
 
@@ -101,7 +112,18 @@ Advanced users can route inference requests (chat and Git commit message generat
 
 「默认」档位不发送 `temperature` 与 `top_p`，各模型沿用自身上游默认值，与 OpenCode 不再主动发送温度的行为一致。只有在需要覆盖模型默认值时才选择其他档位。
 
-也可在 `settings.json` 中直接配置 `opencodego.temperature` 和 `opencodego.top_p`（需将 `opencodego.modelPreset` 设为 `"custom"`）。
+在 `settings.json` 中使用 `opencodego.modelPresetValues` 微调每个模型的数值：
+
+```jsonc
+"opencodego.modelPresetValues": {
+  "*": { "balanced": { "top_p": 0.97 } },
+  "deepseek-v4.1-flash": { "balanced": { "temperature": 0.65 } }
+}
+```
+
+DeepSeek Flash 关闭思考时发送 `temperature`，开启思考时发送 `top_p`。DeepSeek V4 Pro 在关闭思考时发送配置的采样参数。悬浮提示会展示两种模式对应的配置值。
+
+从旧版升级后，请为之前使用全局设置的模型各选一次档位。原来的手动数值可添加到 `opencodego.modelPresets` 成为新档位，也可用 `opencodego.modelPresetValues` 覆盖已有档位。
 
 ### 扩展视觉理解
 

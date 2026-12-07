@@ -12,6 +12,7 @@
 import type { LanguageModelChatInformation } from "vscode";
 import type { ApiMode, OpenCodeGoModelItem } from "./types";
 import { l10n } from "./localize";
+import { DEFAULT_PRESET_ID, getModelPresets } from "./temperaturePreset";
 import { MODEL_OVERRIDES, type ModelMetaOverride } from "./modelOverrides";
 import {
     deduceApiModeFromCatalog,
@@ -87,7 +88,7 @@ function resolveFromCatalog(providerId: ProviderId, modelId: string): ModelMeta 
 
     const thinkingMode = entry ? inferThinkingMode(entry) : "switchable";
     const rawEfforts = entry ? inferReasoningEfforts(entry) : undefined;
-    // Normalize: "none"/"disabled" effort values are represented by the "disabled" picker option
+    // The picker adds the canonical "none" option when thinking can be disabled.
     const supportedReasoningEfforts = (rawEfforts ?? []).filter((e) => e !== "none" && e !== "disabled");
 
     return {
@@ -161,45 +162,23 @@ function buildReasoningEnum(meta: ModelMeta): {
     enumDescriptions: string[];
     defaultEffort: string;
 } {
-    const hasEfforts = meta.supportedReasoningEfforts.length > 0;
-    // A model whose schema rejects the `thinking` field entirely has no off
-    // switch either (e.g. glm-5.3/glm-5.3-flash on OpenCode Go) — hide the
-    // "disabled" option. A Responses-native model that does not declare an off
-    // effort value cannot accept `reasoning.effort: "none"` for the same
-    // reason. Other protocols disable thinking via
-    // `thinking: { type: "disabled" }` regardless of the effort list, so they
-    // keep the "disabled" option.
-    const canShowDisabled =
-        meta.supportsThinkingParam !== false &&
-        (meta.apiMode !== "openai-responses" || meta.supportsDisablingReasoning !== false);
-    let enumValues: string[];
-    if (hasEfforts) {
-        if (meta.thinkingMode === "switchable") {
-            enumValues = canShowDisabled
-                ? ["disabled", ...meta.supportedReasoningEfforts]
-                : [...meta.supportedReasoningEfforts];
-        } else {
-            enumValues = [...meta.supportedReasoningEfforts];
-        }
-    } else {
-        if (meta.thinkingMode === "switchable") {
-            enumValues = ["disabled", "enabled"];
-        } else if (meta.thinkingMode === "adaptive") {
-            enumValues = ["disabled", "adaptive"];
-        } else {
-            enumValues = ["enabled"];
-        }
+    const enumValues = meta.supportedReasoningEfforts.length > 0
+        ? [...meta.supportedReasoningEfforts]
+        : [meta.thinkingMode === "adaptive" ? "adaptive" : "enabled"];
+    if (canDisableThinking(meta) && (meta.thinkingMode === "switchable" || meta.supportedReasoningEfforts.length === 0)) {
+        enumValues.unshift("none");
     }
 
     // Fall back to the last enum value when the requested default is not selectable
     // (e.g. "enabled" for an adaptive model).
-    const defaultEffort = enumValues.includes(meta.defaultReasoningEffort)
-        ? meta.defaultReasoningEffort
+    const catalogDefault = meta.defaultReasoningEffort === "disabled" ? "none" : meta.defaultReasoningEffort;
+    const defaultEffort = enumValues.includes(catalogDefault)
+        ? catalogDefault
         : enumValues[enumValues.length - 1];
 
     const getLabel = (e: string): string => {
         switch (e) {
-            case 'disabled': return l10n("Disabled");
+            case 'none': return l10n("None");
             case 'adaptive': return l10n("Adaptive");
             case 'enabled': return l10n("Thinking");
             case 'low': return l10n("Low");
@@ -212,7 +191,7 @@ function buildReasoningEnum(meta: ModelMeta): {
     };
     const getDesc = (e: string): string => {
         switch (e) {
-            case 'disabled': return l10n("Do not enable thinking");
+            case 'none': return l10n("Do not enable thinking");
             case 'adaptive': return l10n("Automatically decide when to think");
             case 'enabled': return l10n("Enable thinking");
             case 'low': return l10n("Reduce thinking, faster response");
@@ -230,6 +209,17 @@ function buildReasoningEnum(meta: ModelMeta): {
         enumDescriptions: enumValues.map(getDesc),
         defaultEffort,
     };
+}
+
+/** Check whether the request protocol and model allow turning off thinking. */
+export function canDisableThinking(model: {
+    thinkingMode?: ModelMeta["thinkingMode"];
+    supportsThinkingParam?: boolean;
+    apiMode?: ApiMode;
+    supportsDisablingReasoning?: boolean;
+}): boolean {
+    return model.thinkingMode !== "always" && model.supportsThinkingParam !== false &&
+        (model.apiMode !== "openai-responses" || model.supportsDisablingReasoning !== false);
 }
 
 /**
@@ -251,6 +241,7 @@ export function buildCatalogModelInfo(providerId: ProviderId, modelId: string): 
     const name = `${deprecatedPrefix}${meta.displayName}`;
     const tooltip = label.detail;
     const { enumValues, enumItemLabels, enumDescriptions, defaultEffort } = buildReasoningEnum(meta);
+    const presets = meta.supportsTemperature ? getModelPresets(modelId) : [];
 
     return {
         id: modelId,
@@ -287,6 +278,24 @@ export function buildCatalogModelInfo(providerId: ProviderId, modelId: string): 
                     default: defaultEffort,
                     group: "navigation",
                 },
+                ...(presets.length > 1 && {
+                    modelPreset: {
+                        type: "string",
+                        title: l10n("Model Preset"),
+                        enum: presets.map((preset) => preset.id),
+                        enumItemLabels: presets.map((preset) => l10n(preset.label)),
+                        enumDescriptions: presets.map(({ temperature, top_p }) => {
+                            const values = [];
+                            if (temperature != null) values.push(`temperature ${temperature}`);
+                            if (top_p != null) values.push(`top_p ${top_p}`);
+                            return values.join(" · ") || l10n("Use provider sampling defaults");
+                        }),
+                        default: DEFAULT_PRESET_ID,
+                        // VS Code renders one section per group. The sampling
+                        // controls belong below the primary reasoning controls.
+                        group: "tokens",
+                    },
+                }),
             },
         },
     } satisfies LanguageModelChatInformation;

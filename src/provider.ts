@@ -11,8 +11,8 @@ import {
 } from "vscode";
 
 import { createNetworkFetch } from "./network";
-import type { ApiMode, ModelPreset, OpenCodeGoModelItem } from "./types";
-import { DEFAULT_PRESET_ID, applyTemperaturePreset } from "./temperaturePreset";
+import type { ApiMode, OpenCodeGoModelItem } from "./types";
+import { applyTemperaturePreset } from "./temperaturePreset";
 
 import {
     isUpstreamProviderFailureError,
@@ -25,7 +25,7 @@ import { createRetryConfig, executeWithRetry, convertToolsToOpenAI, getInference
 import { getCatalogProviderBaseUrl } from "./modelsDev";
 
 import { prepareLanguageModelChatInformation } from "./provideModel";
-import { getCatalogModelConfig } from "./catalogModels";
+import { canDisableThinking, getCatalogModelConfig } from "./catalogModels";
 import { l10nFormat } from "./localize";
 import { countMessageTokens, textTokenLength } from "./provideToken";
 import { updateContextStatusBar, recordUsage, updateCumulativeTooltip, updateStatusBarWithApiPrompt } from "./statusBar";
@@ -77,27 +77,32 @@ function reportNativeUsage(
 }
 
 function getRequestedReasoningEffort(options: ProvideLanguageModelChatResponseOptions): string | undefined {
-    const modelConfigurationEffort = options.modelConfiguration?.reasoningEffort;
-    if (typeof modelConfigurationEffort === "string") {
-        return modelConfigurationEffort;
-    }
-
     const modelOptions = (options as unknown as { modelOptions?: Record<string, unknown> }).modelOptions;
     const modelOptionsThinking = modelOptions?.thinking as { type?: unknown } | undefined;
-    if (modelOptionsThinking?.type === false) {
-        return "disabled";
-    }
-
-    const modelOptionsEffort = modelOptions?.reasoning_effort ?? modelOptions?.reasoningEffort;
-    return typeof modelOptionsEffort === "string" ? modelOptionsEffort : undefined;
+    const effort = [
+        options.modelConfiguration?.reasoningEffort,
+        options.modelConfiguration?.thinkingLevel,
+        modelOptionsThinking?.type === false ? "none" : undefined,
+        modelOptions?.reasoning_effort,
+        modelOptions?.reasoningEffort,
+        modelOptions?.thinkingLevel,
+    ].find((value): value is string => typeof value === "string");
+    return effort === "disabled" ? "none" : effort;
 }
 
 /**
  * VS Code Chat provider backed by OpenCode Go API.
  */
-export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
+export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider, vscode.Disposable {
     /** Track last request completion time for delay calculation. */
     private _lastRequestTime: number | null = null;
+    private readonly _modelInformationChanged = new vscode.EventEmitter<void>();
+    readonly onDidChangeLanguageModelChatInformation: vscode.Event<void> = this._modelInformationChanged.event;
+    private readonly _configurationListener = vscode.workspace.onDidChangeConfiguration((event) => {
+        if (event.affectsConfiguration("opencodego.modelPresets") || event.affectsConfiguration("opencodego.modelPresetValues")) {
+            this._modelInformationChanged.fire();
+        }
+    });
 
     /**
      * Create a provider using the given secret storage for the API key.
@@ -106,6 +111,12 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
         private readonly secrets: vscode.SecretStorage,
         private readonly statusBarItem: vscode.StatusBarItem
     ) { }
+
+    /** Release the model preset settings listener. */
+    dispose(): void {
+        this._configurationListener.dispose();
+        this._modelInformationChanged.dispose();
+    }
 
     /**
      * Create the fetch implementation for chat requests: proxy-aware and
@@ -184,14 +195,14 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
             let um: OpenCodeGoModelItem | undefined = { ...getCatalogModelConfig(model.id) };
 
             // Apply reasoning effort from model configuration to determine thinking mode
-            // - "disabled" → turn off thinking (unless model has thinkingMode="always")
+            // - "none" → turn off thinking when supported
             // - "enabled" → turn on thinking with default effort
             // - "high"/"max" → turn on thinking with specified effort
             if (um) {
                 const effort = getRequestedReasoningEffort(options);
                 if (effort) {
-                    if (effort === "disabled") {
-                        if (um.thinkingMode !== "always") {
+                    if (effort === "none") {
+                        if (canDisableThinking(um)) {
                             um.enable_thinking = false;
                             um.include_reasoning_in_request = false;
                             um.reasoning_effort = undefined;
@@ -206,16 +217,9 @@ export class OpenCodeGoChatModelProvider implements LanguageModelChatProvider {
                 }
             }
 
-            // Inject temperature & top_p from model preset or custom settings.
-            // The default preset sends neither parameter (provider default).
+            // VS Code stores the selected preset per model.
             if (um) {
-                applyTemperaturePreset(
-                    um,
-                    config.get<string>("opencodego.modelPreset", DEFAULT_PRESET_ID),
-                    config.get<ModelPreset[]>("opencodego.modelPresets", []),
-                    config.get<number | null>("opencodego.temperature", null),
-                    config.get<number | null>("opencodego.top_p", null),
-                );
+                applyTemperaturePreset(um, options.modelConfiguration?.modelPreset);
             }
 
             // Determine API mode from model config (default: openai)

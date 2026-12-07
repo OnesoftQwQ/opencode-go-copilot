@@ -67,7 +67,7 @@ src/
 | `catalogModels.ts` | ~200 | 统一模型解析/构建层：`ModelMeta` 合并链（`MODEL_OVERRIDES` > 目录条目 > 默认值）、`buildCatalogModelInfo()`、`getCatalogModelConfig()`，`ProviderId` 当前仅 `opencode-go` |
 | `hardcodedModelList.ts` | ~1540 | 硬编码兜底目录快照：opencode-go（32 个）模型的完整元数据（2026-10-18），官方目录与镜像均不可达时作为最后防线，与运行时 JSON 相同方式断言为 `HardcodedCatalogData` |
 | `modelOverrides.ts` | ~65 | 每模型覆盖表 `MODEL_OVERRIDES`（全部可选字段）+ `ModelMetaOverride` 类型；仅维护 models.dev 无法表达或表达错误的内容（Anthropic/Google apiMode、adaptive、`reasoning_split`、Gemini 思考常开、GPT Luna 不支持 temperature、GLM-5.3 与 Beam Free 不支持 thinking 字段等） |
-| `temperaturePreset.ts` | ~55 | `applyTemperaturePreset()`：按当前预设决定发送的 temperature/top_p；`default` 档位两者都不发送，`supportsTemperature=false` 的模型一律不发送；由 `scripts/test-temperature-preset.mjs` 验证 |
+| `temperaturePreset.ts` | ~55 | `getModelPresets()` 合并模型采样配置，`applyTemperaturePreset()` 将选中的档位应用到请求。由 `scripts/test-temperature-preset.mjs` 验证 |
 | `types.ts` | ~95 | `OpenCodeGoModelItem`, `ModelPreset`, `ModelsResponse`, `RetryConfig` 等类型 |
 | `apiModelList.ts` | ~90 | API 模型列表获取：固定访问官方控制面 `https://opencode.ai/zen/go/v1/models` 拉取可用模型 ID，1 分钟缓存，静默降级；不再复用目录的推理 base（#144） |
 | `goUsage.ts` | ~240 | Go 套餐用量拉取：固定访问官方控制面 `GET https://opencode.ai/zen/go/v1/usage` 拉取 5h/周/月窗口用量与 `useBalance`，5 分钟 TTL 缓存、失败保留旧值，宽容解析字段名（percent/usagePercent、resetsAt/resetInSec），格式化重置倒计时/摘要；不再复用目录的推理 base（#144） |
@@ -110,7 +110,7 @@ src/
 
 #### `activate(context: vscode.ExtensionContext): void`
 
-扩展激活入口。初始化日志、分词器、状态栏；注册 `LanguageModelChatProvider`；注册十条命令（设置 API Key、获取 API Key 网址、打开扩展设置、更新模型列表、重置会话路由、生成 Git 提交消息、中止生成、设置模型预设、查询/刷新 Go 套餐用量、设置代理 Base URL）；激活时非阻塞预热模型发现（fire-and-forget 调用 `prepareLanguageModelChatInformation()`，每次激活刷新模型列表，先拉取 models.dev 目录再拉取模型列表，失败仅记录日志）；首次安装时调用 `showWelcomeIfNeeded()` 显示欢迎页引导。
+扩展激活入口。初始化日志、分词器、状态栏，注册 `LanguageModelChatProvider`；注册九条命令（设置 API Key、获取 API Key 网址、打开扩展设置、更新模型列表、重置会话路由、生成 Git 提交消息、中止生成、查询/刷新 Go 套餐用量、设置代理 Base URL）；激活时非阻塞预热模型发现，首次安装时调用 `showWelcomeIfNeeded()` 显示引导。
 
 #### `opencodego.setInferenceBaseUrl` 命令流程（代理 Base URL 覆盖）
 
@@ -155,6 +155,12 @@ src/
 #### `provideLanguageModelChatInformation(options, _token): Promise<LanguageModelChatInformation[]>`
 
 获取可用的语言模型列表。参数类型为 `PrepareLanguageModelChatModelOptions`，委托给 `prepareLanguageModelChatInformation()`。
+
+预设目录或采样覆盖修改时通过 `onDidChangeLanguageModelChatInformation` 通知 VS Code 刷新。`dispose()` 释放配置监听器与事件发射器。
+
+#### `getRequestedReasoningEffort(options): string | undefined`
+
+读取 VS Code 传入的 `reasoningEffort` 或 `thinkingLevel`，兼容旧 `modelOptions`，将 `disabled` 归一为 `none`。
 
 #### `provideTokenCount(_model, text, _token): Promise<number>`
 
@@ -201,7 +207,11 @@ src/
 
 #### `buildCatalogModelInfo(providerId, modelId): LanguageModelChatInformation`
 
-构建模型选择器条目。同时声明三个窗口相关字段：`maxInputTokens`（解析后的上下文长度）、`maxOutputTokens`（`resolveModelMeta()` 得出的有效输出上限）与 `maxContextWindowTokens`（同样取解析后的上下文长度，表示「输入 + 输出」的总窗口）。VS Code 1.139 起模型卡片的「Max context」优先使用 `maxContextWindowTokens`，缺失时才退回 `maxInputTokens + maxOutputTokens`；不声明该字段会把 1M 窗口模型（1M 输入 + 384K 输出）显示成 1.3M（issue #149）。旧版 VS Code 忽略该字段，行为不变。模型名为目录显示名（deprecated 模型额外前缀 `[Depr]`），tooltip 使用服务商 detail 文本。推理强度枚举由 `buildReasoningEnum()` 生成：`disabled` 档在前、`none`/`disabled` effort 值归一为 `禁用思考` 档（已由 `resolveFromCatalog` 过滤，避免重复档）；`defaultReasoningEffort` 不在枚举内时回退到最高档（如 adaptive 模型的 `enabled` → `adaptive`）。当模型为 Responses 原生协议且未声明关闭档位（`supportsDisablingReasoning=false`）时不注入 `disabled` 档；当请求体不支持 `thinking` 字段（`supportsThinkingParam=false`，如 glm-5.3/glm-5.3-flash）时同样不注入 `disabled` 档，避免用户选择无效的禁用项。
+构建模型选择器条目。`maxInputTokens` 和 `maxContextWindowTokens` 使用解析后的上下文长度，`maxOutputTokens` 使用 `resolveModelMeta()` 的有效输出上限。VS Code 1.139 起模型卡片通过 `maxContextWindowTokens` 显示总窗口（#149）。`buildReasoningEnum()` 加入规范关闭档 `none`，模型支持且有可选档时也声明 `modelPreset`，枚举提示从 `getModelPresets()` 获取有效配置值。
+
+#### `canDisableThinking(model): boolean`
+
+确认模型允许关闭思考。检查常开模式、`thinking` 字段支持情况及 Responses 模型是否允许 `reasoning.effort: "none"`。
 
 #### `getCatalogModelConfig(modelId): OpenCodeGoModelItem`
 
@@ -272,7 +282,11 @@ src/
 
 #### `interface ModelPreset`
 
-`{ id, label, temperature?, top_p? }` — 模型预设配置。`temperature` 省略或为 `null` 表示不发送该参数（内置 `default` 档位即如此），只有在需要覆盖上游默认值时才提供具体数值。
+`{ id, label }` 加上 `ModelPresetValues` 的采样字段，用于定义档位。
+
+#### `interface ModelPresetValues`
+
+`{ temperature?, top_p? }`。数值范围分别为 0–2 和 0–1，`null` 会清掉继承的数值。
 
 #### `interface RetryConfig`
 
@@ -282,13 +296,17 @@ src/
 
 ### 2.5b `src/temperaturePreset.ts`
 
-#### `DEFAULT_PRESET_ID` / `CUSTOM_PRESET_ID`
+#### `DEFAULT_PRESET_ID`
 
-`"default"` 是内置默认档位 ID（不发送 temperature/top_p）；`"custom"` 表示使用手动的 `opencodego.temperature` / `opencodego.top_p`。
+`"default"` 是内置默认档位 ID，使用上游默认采样值。
 
-#### `applyTemperaturePreset(um, presetId, presets, userTemperature, userTopP): void`
+#### `getModelPresets(modelId): ModelPreset[]`
 
-按当前预设就地写入 `um.temperature` / `um.top_p`。`supportsTemperature === false` 的模型一律置空（覆盖表优先于目录，如 gpt-6-luna，#152）；`default` 档位两者都不发送，模型沿用上游默认值（#151）；其他预设只发送预设温度、不发送 `top_p`；`custom` 模式使用手动设置，`top_p` 未配置时保持省略。由 `scripts/test-temperature-preset.mjs` 验证。
+对每个采样字段依次应用档位目录、`*` 覆盖、模型覆盖。面板和请求使用同一份解析结果。
+
+#### `applyTemperaturePreset(model, presetId): void`
+
+按 VS Code 为该模型选中的档位写入采样字段。默认档、未知档位和不支持采样设置的模型省略两项参数。DeepSeek Flash 与 V4 Pro 按思考模式省略上游不使用的字段。
 
 ---
 
@@ -494,13 +512,13 @@ API 实现的抽象基类。
 
 获取模型信息列表。模型列表完全由 `models.dev` 目录驱动：`runCatalogPass()` 以 catalog 的 `opencode-go` provider 全量模型构建列表（可选按 API `/models` 列表过滤可用性；API 不可用时显示目录全量）。刷新频率由 `opencodego.modelsDevUpdateInterval` 控制（默认 1 分钟）：该值充当限速器，去重 VS Code 启动时多个并发 `activate()` 调用产生的刷新，同时保证每次激活与超过间隔的模型选择器打开都会刷新。目录不可用（加载失败且无缓存）时返回空列表，待下次拉取恢复。扩展每次激活时由 `extension.ts` 非阻塞调用本函数预热刷新。
 
-#### `runCatalogPass(secrets): Promise<LanguageModelChatInformation[] | null>`
+#### `runCatalogPass(secrets): Promise<string[] | null>`
 
-目录加载失败时返回 null（保持旧缓存）；否则构建 Go 模型列表并记录 `models.discovery` 日志。
+目录加载失败时返回 null（保留旧缓存），否则返回 Go 模型 ID 列表并记录 `models.discovery` 日志。`prepareLanguageModelChatInformation()` 每次用缓存 ID 和当前预设配置构建模型信息。
 
 #### `resetAutoDiscoveryState(): void`
 
-重置所有缓存状态：清除 `cachedDiscoveredInfos`、`isUpdatingModelsDev` 等内部状态，并调用 `clearApiModelCache()` 和 `clearModelsDevCache()` 一并清空 API 模型列表和 models.dev 目录缓存。由 `opencodego.updateModelList` 命令在强制刷新时调用。
+重置所有缓存状态：清除 `cachedDiscoveredIds`、`isUpdatingModelsDev` 等内部状态，并调用 `clearApiModelCache()` 和 `clearModelsDevCache()` 一并清空 API 模型列表和 models.dev 目录缓存。由 `opencodego.updateModelList` 命令在强制刷新时调用。
 
 ---
 

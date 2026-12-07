@@ -99,16 +99,20 @@ export interface ModelItem {
 /**
  * A model preset for temperature and top_p configuration.
  */
-export interface ModelPreset {
+export interface ModelPreset extends ModelPresetValues {
     id: string;
     label: string;
+}
+
+/** Sampling values for a model preset. Null omits an inherited parameter. */
+export interface ModelPresetValues {
     /**
      * Temperature sent for this preset. `null` / omitted means "do not send
      * the parameter" — the built-in `default` preset uses this so every model
      * keeps its own provider default.
      */
     temperature?: number | null;
-    /** top_p applied in `custom` mode (presets never send it). */
+    /** Nucleus sampling threshold. */
     top_p?: number | null;
 }
 

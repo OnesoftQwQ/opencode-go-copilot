@@ -54,7 +54,7 @@ try {
 
         const reasoningEffort = buildCatalogModelInfo("opencode-go", modelId)
             .configurationSchema.properties.reasoningEffort;
-        assert.equal(reasoningEffort.enum.includes("disabled"), false, modelId);
+        assert.equal(reasoningEffort.enum.includes("none"), false, modelId);
         assert.ok(reasoningEffort.enum.length > 0, modelId);
     }
 
@@ -64,7 +64,7 @@ try {
     assert.equal(glm52.thinkingMode, "switchable");
     const glm52Efforts = buildCatalogModelInfo("opencode-go", "glm-5.2")
         .configurationSchema.properties.reasoningEffort.enum;
-    assert.equal(glm52Efforts.includes("disabled"), true);
+    assert.equal(glm52Efforts.includes("none"), true);
 
     // Beam Free on OpenCode Go rejects the Chat Completions `thinking` field
     // with 400 `unsupported_parameter`, while `reasoning_effort` works. The
@@ -74,7 +74,7 @@ try {
     assert.equal(beamConfig.thinkingMode, "always", "beam-free");
     const beamEfforts = buildCatalogModelInfo("opencode-go", "beam-free")
         .configurationSchema.properties.reasoningEffort.enum;
-    assert.equal(beamEfforts.includes("disabled"), false, "beam-free");
+    assert.equal(beamEfforts.includes("none"), false, "beam-free");
     assert.ok(beamEfforts.length > 0, "beam-free");
     const beamBody = new OpenaiApi("beam-free").prepareRequestBody(
         { model: "beam-free", messages: [], stream: true },
